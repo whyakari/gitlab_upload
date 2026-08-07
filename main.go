@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -30,9 +31,7 @@ func init() {
 	}
 }
 
-// Verifica se o arquivo já existe dentro de um pacote específico
 func fileAlreadyExists(packageName, fileName string) (bool, error) {
-	// Procuramos pelo package que tem o nome do ZIP
 	url := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/packages?package_name=builds&package_version=%s",
 		projectID, packageName)
 
@@ -77,17 +76,35 @@ func fileAlreadyExists(packageName, fileName string) (bool, error) {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Println("Usage: ./lab <device>")
+	includeImages := flag.Bool("imgs", false, "Include boot.img and vendor_boot.img in the upload if they exist.")
+	flag.Parse()
+
+	args := flag.Args()
+	if len(args) < 1 {
+		fmt.Println("Use: ./lab [-imgs] <device_or_path_zip>")
+		fmt.Println("Exemple 1: ./lab miatoll")
+		fmt.Println("Exemple 2: ./lab -imgs miatoll")
+		fmt.Println("Exemple 3: ./lab -imgs /path/do/file.zip")
 		os.Exit(1)
 	}
 
-	device := os.Args[1]
-	baseDir := fmt.Sprintf("out/target/product/%s", device)
+	input := args[0]
+	var baseDir string
+	var zipFiles []string
 
-	// Localizar o ZIP mais recente
-	zipPattern := filepath.Join(baseDir, "*.zip")
-	zipFiles, _ := filepath.Glob(zipPattern)
+	if strings.HasSuffix(input, ".zip") {
+		if _, err := os.Stat(input); err == nil {
+			zipFiles = append(zipFiles, input)
+			baseDir = filepath.Dir(input)
+		} else {
+			fmt.Printf("❌ File %s does not found.\n", input)
+			os.Exit(1)
+		}
+	} else {
+		baseDir = fmt.Sprintf("out/target/product/%s", input)
+		zipPattern := filepath.Join(baseDir, "*.zip")
+		zipFiles, _ = filepath.Glob(zipPattern)
+	}
 
 	var parsed []zipInfo
 	for _, z := range zipFiles {
@@ -101,7 +118,6 @@ func main() {
 			continue
 		}
 
-		// Tenta extrair timestamp do nome do arquivo
 		datePart := parts[len(parts)-2]
 		timePart := strings.TrimSuffix(parts[len(parts)-1], ".zip")
 		tsStr := datePart + timePart
@@ -122,30 +138,26 @@ func main() {
 
 	latestZip := parsed[0].path
 	zipName := filepath.Base(latestZip)
-	
-	// ESTRATÉGIA: A versão do pacote será o nome do ZIP sem .zip
-	// Exemplo: AyakaUI-device-v1.0-OFFICIAL-20240505
 	packageVersion := strings.TrimSuffix(zipName, ".zip")
 
-	// Definir arquivos adicionais (Boot e Vendor Boot)
-	bootImg := filepath.Join(baseDir, "boot.img")
-	vendorBootImg := filepath.Join(baseDir, "vendor_boot.img")
-
 	filesToUpload := []string{latestZip}
-	
-	// Adiciona imagens se existirem
-	if _, err := os.Stat(bootImg); err == nil {
-		filesToUpload = append(filesToUpload, bootImg)
-	}
-	if _, err := os.Stat(vendorBootImg); err == nil {
-		filesToUpload = append(filesToUpload, vendorBootImg)
+
+	if *includeImages {
+		bootImg := filepath.Join(baseDir, "boot.img")
+		vendorBootImg := filepath.Join(baseDir, "vendor_boot.img")
+
+		if _, err := os.Stat(bootImg); err == nil {
+			filesToUpload = append(filesToUpload, bootImg)
+		}
+		if _, err := os.Stat(vendorBootImg); err == nil {
+			filesToUpload = append(filesToUpload, vendorBootImg)
+		}
 	}
 
 	client := &http.Client{}
 	for _, f := range filesToUpload {
 		currName := filepath.Base(f)
 		
-		// Verifica se este arquivo específico já está no pacote desta build
 		exists, _ := fileAlreadyExists(packageVersion, currName)
 		if exists {
 			fmt.Printf("⏭ %s already exists in package %s. Skipping.\n", currName, packageVersion)
@@ -164,7 +176,6 @@ func main() {
 			continue
 		}
 
-		// URL agora usa packageVersion (único por build) em vez da data genérica
 		uploadURL := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s", 
 			projectID, packageVersion, currName)
 
