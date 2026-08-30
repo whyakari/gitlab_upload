@@ -17,6 +17,11 @@ var (
 	projectID   string
 )
 
+const (
+	downloadURL = "https://ayakaui.vercel.app/d"
+	branch      = "seventeen"
+)
+
 type zipInfo struct {
 	path string
 	ts   int64
@@ -32,8 +37,11 @@ func init() {
 }
 
 func fileAlreadyExists(packageName, fileName string) (bool, error) {
-	url := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/packages?package_name=builds&package_version=%s",
-		projectID, packageName)
+	url := fmt.Sprintf(
+		"https://gitlab.com/api/v4/projects/%s/packages?package_name=builds&package_version=%s",
+		projectID,
+		packageName,
+	)
 
 	req, _ := http.NewRequest("GET", url, nil)
 	req.Header.Set("PRIVATE-TOKEN", gitlabToken)
@@ -48,67 +56,82 @@ func fileAlreadyExists(packageName, fileName string) (bool, error) {
 	var packages []struct {
 		ID int `json:"id"`
 	}
+
 	json.NewDecoder(resp.Body).Decode(&packages)
 
 	if len(packages) == 0 {
 		return false, nil
 	}
 
-	filesUrl := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/packages/%d/package_files", projectID, packages[0].ID)
-	reqFile, _ := http.NewRequest("GET", filesUrl, nil)
+	filesURL := fmt.Sprintf(
+		"https://gitlab.com/api/v4/projects/%s/packages/%d/package_files",
+		projectID,
+		packages[0].ID,
+	)
+
+	reqFile, _ := http.NewRequest("GET", filesURL, nil)
 	reqFile.Header.Set("PRIVATE-TOKEN", gitlabToken)
 
-	respFile, _ := client.Do(reqFile)
-	if respFile != nil {
-		defer respFile.Body.Close()
-		var files []struct {
-			FileName string `json:"file_name"`
-		}
-		json.NewDecoder(respFile.Body).Decode(&files)
+	respFile, err := client.Do(reqFile)
+	if err != nil {
+		return false, err
+	}
+	defer respFile.Body.Close()
 
-		for _, f := range files {
-			if f.FileName == fileName {
-				return true, nil
-			}
+	var files []struct {
+		FileName string `json:"file_name"`
+	}
+
+	json.NewDecoder(respFile.Body).Decode(&files)
+
+	for _, file := range files {
+		if file.FileName == fileName {
+			return true, nil
 		}
 	}
+
 	return false, nil
 }
 
 func main() {
-	includeImages := flag.Bool("imgs", false, "Include boot.img and vendor_boot.img in the upload if they exist.")
+	includeImages := flag.Bool(
+		"imgs",
+		true,
+		"Include boot.img and vendor_boot.img",
+	)
+
 	flag.Parse()
 
 	args := flag.Args()
 	if len(args) < 1 {
-		fmt.Println("Use: ./lab [-imgs] <device_or_path_zip>")
-		fmt.Println("Exemple 1: ./lab miatoll")
-		fmt.Println("Exemple 2: ./lab -imgs miatoll")
-		fmt.Println("Exemple 3: ./lab -imgs /path/do/file.zip")
+		fmt.Println("Use: ./lab <device_or_path_zip>")
 		os.Exit(1)
 	}
 
 	input := args[0]
+	device := input
+
 	var baseDir string
 	var zipFiles []string
 
 	if strings.HasSuffix(input, ".zip") {
-		if _, err := os.Stat(input); err == nil {
-			zipFiles = append(zipFiles, input)
-			baseDir = filepath.Dir(input)
-		} else {
-			fmt.Printf("❌ File %s does not found.\n", input)
+		if _, err := os.Stat(input); err != nil {
+			fmt.Printf("❌ File %s does not exist\n", input)
 			os.Exit(1)
 		}
+
+		zipFiles = append(zipFiles, input)
+		baseDir = filepath.Dir(input)
 	} else {
-		baseDir = fmt.Sprintf("out/target/product/%s", input)
-		zipPattern := filepath.Join(baseDir, "*.zip")
-		zipFiles, _ = filepath.Glob(zipPattern)
+		baseDir = filepath.Join("out/target/product", input)
+		zipFiles, _ = filepath.Glob(filepath.Join(baseDir, "*.zip"))
 	}
 
 	var parsed []zipInfo
+
 	for _, z := range zipFiles {
 		base := filepath.Base(z)
+
 		if strings.HasSuffix(strings.ToLower(base), "-ota.zip") || strings.Contains(base, "target_files") {
 			continue
 		}
@@ -120,11 +143,14 @@ func main() {
 
 		datePart := parts[len(parts)-2]
 		timePart := strings.TrimSuffix(parts[len(parts)-1], ".zip")
-		tsStr := datePart + timePart
-		var ts int64
-		fmt.Sscanf(tsStr, "%d", &ts)
 
-		parsed = append(parsed, zipInfo{path: z, ts: ts})
+		var ts int64
+		fmt.Sscanf(datePart+timePart, "%d", &ts)
+
+		parsed = append(parsed, zipInfo{
+			path: z,
+			ts:   ts,
+		})
 	}
 
 	if len(parsed) == 0 {
@@ -140,16 +166,14 @@ func main() {
 	zipName := filepath.Base(latestZip)
 	packageVersion := strings.TrimSuffix(zipName, ".zip")
 
-	filesToUpload := []string{latestZip}
+	filesToUpload := []string{
+		latestZip,
+	}
 
 	if *includeImages {
-		additionalImages := []string{
-			"boot.img",
-			"vendor_boot.img",
-		}
-
-		for _, image := range additionalImages {
+		for _, image := range []string{"boot.img", "vendor_boot.img"} {
 			imagePath := filepath.Join(baseDir, image)
+
 			if _, err := os.Stat(imagePath); err == nil {
 				filesToUpload = append(filesToUpload, imagePath)
 			}
@@ -157,38 +181,58 @@ func main() {
 	}
 
 	client := &http.Client{}
-	for _, f := range filesToUpload {
-		currName := filepath.Base(f)
 
-		exists, _ := fileAlreadyExists(packageVersion, currName)
+	for _, filePath := range filesToUpload {
+		fileName := filepath.Base(filePath)
+
+		exists, _ := fileAlreadyExists(packageVersion, fileName)
 		if exists {
-			fmt.Printf("⏭ %s already exists in package %s. Skipping.\n", currName, packageVersion)
-			if strings.HasSuffix(currName, ".zip") {
-				fmt.Printf("OTA_URL_RESULT: https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s\n",
-					projectID, packageVersion, currName)
+			fmt.Printf("⏭ %s already exists\n", fileName)
+
+			if strings.HasSuffix(fileName, ".zip") {
+				fmt.Printf(
+					"OTA_URL_RESULT: %s/%s/%s/%s\n",
+					downloadURL,
+					branch,
+					device,
+					fileName,
+				)
 			}
 			continue
 		}
 
-		fmt.Printf("📤 Uploading: %s to package %s...\n", currName, packageVersion)
+		fmt.Printf("📤 Uploading %s...\n", fileName)
 
-		file, err := os.Open(f)
+		file, err := os.Open(filePath)
 		if err != nil {
-			fmt.Printf("❌ Error opening %s: %v\n", currName, err)
+			fmt.Println(err)
 			continue
 		}
 
-		uploadURL := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s",
-			projectID, packageVersion, currName)
+		uploadURL := fmt.Sprintf(
+			"https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s",
+			projectID,
+			packageVersion,
+			fileName,
+		)
 
 		req, _ := http.NewRequest("PUT", uploadURL, file)
 		req.Header.Set("PRIVATE-TOKEN", gitlabToken)
 
 		resp, err := client.Do(req)
-		if err == nil && (resp.StatusCode == 201 || resp.StatusCode == 200) {
-			fmt.Printf("✅ %s uploaded successfully.\n", currName)
-			if strings.HasSuffix(currName, ".zip") {
-				fmt.Printf("OTA_URL_RESULT: %s\n", uploadURL)
+		file.Close()
+
+		if err == nil && (resp.StatusCode == 200 || resp.StatusCode == 201) {
+			fmt.Printf("✅ Uploaded %s\n", fileName)
+
+			if strings.HasSuffix(fileName, ".zip") {
+				fmt.Printf(
+					"OTA_URL_RESULT: %s/%s/%s/%s\n",
+					downloadURL,
+					branch,
+					device,
+					fileName,
+				)
 			}
 			resp.Body.Close()
 		} else {
@@ -196,8 +240,8 @@ func main() {
 			if resp != nil {
 				status = resp.Status
 			}
-			fmt.Printf("❌ Failed to upload %s (Status: %s)\n", currName, status)
+
+			fmt.Printf("❌ Upload failed %s (%s)\n", fileName, status)
 		}
-		file.Close()
 	}
 }
