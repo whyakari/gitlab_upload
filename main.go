@@ -143,40 +143,42 @@ func main() {
 	filesToUpload := []string{latestZip}
 
 	if *includeImages {
-		bootImg := filepath.Join(baseDir, "boot.img")
-		vendorBootImg := filepath.Join(baseDir, "vendor_boot.img")
-
-		if _, err := os.Stat(bootImg); err == nil {
-			filesToUpload = append(filesToUpload, bootImg)
+		additionalImages := []string{
+			"boot.img",
+			"vendor_boot.img",
 		}
-		if _, err := os.Stat(vendorBootImg); err == nil {
-			filesToUpload = append(filesToUpload, vendorBootImg)
+
+		for _, image := range additionalImages {
+			imagePath := filepath.Join(baseDir, image)
+			if _, err := os.Stat(imagePath); err == nil {
+				filesToUpload = append(filesToUpload, imagePath)
+			}
 		}
 	}
 
 	client := &http.Client{}
 	for _, f := range filesToUpload {
 		currName := filepath.Base(f)
-		
+
 		exists, _ := fileAlreadyExists(packageVersion, currName)
 		if exists {
 			fmt.Printf("⏭ %s already exists in package %s. Skipping.\n", currName, packageVersion)
 			if strings.HasSuffix(currName, ".zip") {
-				fmt.Printf("OTA_URL_RESULT: https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s\n", 
+				fmt.Printf("OTA_URL_RESULT: https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s\n",
 					projectID, packageVersion, currName)
 			}
 			continue
 		}
 
 		fmt.Printf("📤 Uploading: %s to package %s...\n", currName, packageVersion)
-		
+
 		file, err := os.Open(f)
 		if err != nil {
 			fmt.Printf("❌ Error opening %s: %v\n", currName, err)
 			continue
 		}
 
-		uploadURL := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s", 
+		uploadURL := fmt.Sprintf("https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s",
 			projectID, packageVersion, currName)
 
 		req, _ := http.NewRequest("PUT", uploadURL, file)
@@ -191,7 +193,9 @@ func main() {
 			resp.Body.Close()
 		} else {
 			status := "unknown"
-			if resp != nil { status = resp.Status }
+			if resp != nil {
+				status = resp.Status
+			}
 			fmt.Printf("❌ Failed to upload %s (Status: %s)\n", currName, status)
 		}
 		file.Close()
