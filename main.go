@@ -17,11 +17,6 @@ var (
 	projectID   string
 )
 
-const (
-	downloadURL = "https://ayakaui.vercel.app/d"
-	branch      = "seventeen"
-)
-
 type zipInfo struct {
 	path string
 	ts   int64
@@ -47,6 +42,7 @@ func fileAlreadyExists(packageName, fileName string) (bool, error) {
 	req.Header.Set("PRIVATE-TOKEN", gitlabToken)
 
 	client := &http.Client{}
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return false, err
@@ -94,12 +90,7 @@ func fileAlreadyExists(packageName, fileName string) (bool, error) {
 }
 
 func main() {
-	includeImages := flag.Bool(
-		"imgs",
-		true,
-		"Include boot.img and vendor_boot.img",
-	)
-
+	includeImages := flag.Bool("imgs", true, "Include boot.img and vendor_boot.img")
 	flag.Parse()
 
 	args := flag.Args()
@@ -109,7 +100,6 @@ func main() {
 	}
 
 	input := args[0]
-	device := input
 
 	var baseDir string
 	var zipFiles []string
@@ -166,14 +156,11 @@ func main() {
 	zipName := filepath.Base(latestZip)
 	packageVersion := strings.TrimSuffix(zipName, ".zip")
 
-	filesToUpload := []string{
-		latestZip,
-	}
+	filesToUpload := []string{latestZip}
 
 	if *includeImages {
 		for _, image := range []string{"boot.img", "vendor_boot.img"} {
 			imagePath := filepath.Join(baseDir, image)
-
 			if _, err := os.Stat(imagePath); err == nil {
 				filesToUpload = append(filesToUpload, imagePath)
 			}
@@ -191,10 +178,9 @@ func main() {
 
 			if strings.HasSuffix(fileName, ".zip") {
 				fmt.Printf(
-					"OTA_URL_RESULT: %s/%s/%s/%s\n",
-					downloadURL,
-					branch,
-					device,
+					"OTA_URL_RESULT: https://gitlab.com/api/v4/projects/%s/packages/generic/builds/%s/%s\n",
+					projectID,
+					packageVersion,
 					fileName,
 				)
 			}
@@ -226,14 +212,9 @@ func main() {
 			fmt.Printf("✅ Uploaded %s\n", fileName)
 
 			if strings.HasSuffix(fileName, ".zip") {
-				fmt.Printf(
-					"OTA_URL_RESULT: %s/%s/%s/%s\n",
-					downloadURL,
-					branch,
-					device,
-					fileName,
-				)
+				fmt.Printf("OTA_URL_RESULT: %s\n", uploadURL)
 			}
+
 			resp.Body.Close()
 		} else {
 			status := "unknown"
@@ -245,3 +226,4 @@ func main() {
 		}
 	}
 }
+
