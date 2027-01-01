@@ -159,7 +159,7 @@ func main() {
 	filesToUpload := []string{latestZip}
 
 	if *includeImages {
-		for _, image := range []string{"dtbo.img", "boot.img", "vendor_boot.img"} {
+		for _, image := range []string{"dtbo.img", "boot.img", "vendor_boot.img", "recovery.img", "init_boot.img"} {
 			imagePath := filepath.Join(baseDir, image)
 			if _, err := os.Stat(imagePath); err == nil {
 				filesToUpload = append(filesToUpload, imagePath)
